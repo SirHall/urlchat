@@ -21,7 +21,7 @@ The manual for users is served by the program itself: `/` (HTML) and
 Container image: `ghcr.io/sirhall/urlchat`, a static binary on
 `gcr.io/distroless/static-debian12:nonroot` (no shell), built natively for
 amd64 and arm64 by `.github/workflows/image.yml` on every push to `main` and
-tagged `main-<run>-<sha40>`.
+tagged `main-<run>-<commit id>` (this repository uses SHA-256 ids).
 
 ## Configuration
 

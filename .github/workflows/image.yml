@@ -2,7 +2,7 @@ name: Image
 
 # Builds the image natively for linux/amd64 and linux/arm64 on every push to
 # main and publishes one multi-platform index to private GHCR as
-# ghcr.io/sirhall/urlchat:main-<run number>-<sha40>, which Flux image
+# ghcr.io/sirhall/urlchat:main-<run number>-<commit id>, which Flux image
 # automation in the infra repository deploys. No tests run here.
 
 on:
@@ -33,7 +33,13 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch from a SHA-256 repository, which this
+      # one is; fetch the pushed commit with plain git instead.
+      - name: Fetch the commit
+        run: |
+          git init -q --object-format=sha256 src
+          git -C src fetch -q --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git -C src checkout -q FETCH_HEAD
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -44,7 +50,7 @@ jobs:
         id: build
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: src
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,"name=${{ env.IMAGE }}",push-by-digest=true,name-canonical=true,push=true
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
