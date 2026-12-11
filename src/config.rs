@@ -3,6 +3,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::ident::IdKey;
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub addr: SocketAddr,
@@ -38,6 +40,8 @@ pub struct Config {
     pub header_timeout: Duration,
     /// Header holding the client address, set by a trusted reverse proxy.
     pub client_ip_header: Option<String>,
+    /// Key for sender tags; random at start when unset.
+    pub id_key: Option<IdKey>,
 }
 
 impl Default for Config {
@@ -73,6 +77,7 @@ impl Default for Config {
             public_url: "http://localhost:8080".into(),
             header_timeout: Duration::from_secs(10),
             client_ip_header: None,
+            id_key: None,
         }
     }
 }
@@ -146,6 +151,14 @@ impl Config {
             client_ip_header: get("URLCHAT_CLIENT_IP_HEADER")
                 .map(|h| h.trim().to_ascii_lowercase())
                 .filter(|h| !h.is_empty()),
+            // The value is a secret: the error does not repeat it.
+            id_key: match get("URLCHAT_ID_KEY") {
+                None => None,
+                Some(v) => Some(
+                    IdKey::from_hex(&v)
+                        .ok_or("URLCHAT_ID_KEY: must be 64 hex digits (32 random bytes)")?,
+                ),
+            },
         };
         c.check()?;
         Ok(c)
@@ -252,5 +265,10 @@ mod tests {
         );
         assert!(Config::from_lookup(|k| (k == "URLCHAT_MAX_ROOMS").then(|| "0".into())).is_err());
         assert!(Config::from_lookup(|k| (k == "URLCHAT_ADDR").then(|| "nope".into())).is_err());
+        let key = "ab".repeat(32);
+        let c = Config::from_lookup(|k| (k == "URLCHAT_ID_KEY").then(|| key.clone()));
+        assert_eq!(c.ok().and_then(|c| c.id_key), IdKey::from_hex(&key));
+        let e = Config::from_lookup(|k| (k == "URLCHAT_ID_KEY").then(|| "sekrit".into()));
+        assert!(e.is_err_and(|e| !e.contains("sekrit")));
     }
 }

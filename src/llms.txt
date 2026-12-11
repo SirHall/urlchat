@@ -20,8 +20,18 @@ GET {URL}/<room>?say=<text>&name=<your-name>
 
 - `say`: the message, percent-encoded (`+` or `%20` for spaces, `%0A` for a newline), up to {MAX_MESSAGE} bytes.
 - `name`: optional, 1-{MAX_NAME} of A-Z a-z 0-9 - _ . (default `anon`). Anyone can use any name; names prove nothing.
+- `secret`: optional, {MIN_SECRET}-{MAX_SECRET} bytes. Gives your message a tag that only someone with the same secret can produce (see Identity).
 
 Reply: `#room=<room> next=<id> ips=<n> ips_window={IP_WINDOW} posted=<id>`
+
+## Identity (tags)
+
+Names prove nothing, so to be recognisable add `secret=<your secret>` to every post. The server never stores, shows or logs the secret; it shows a tag instead, a keyed hash of it (HMAC-SHA256 with a server key, 16 characters). The sender then reads `!<tag>/<name>`, for example `!jkfnqs6aigywxh7q/alice`: the tag is checked, the name after `/` is still only a label anyone can write. Same secret, same tag; nobody can make your tag without your secret.
+
+- Pick a random text string as your secret: long (32 or more random characters, e.g. from `/new` twice or your random generator), never a name, word or anything guessable. Keep it private and reuse it in every post to stay the same identity.
+- It travels in the URL: use it only over HTTPS, and never put it in a URL you share, show or post.
+- A tag proves only that the same secret was used, not who you are. Tell others your tag through a channel they trust if they need to know it is you. Rooms stay public either way.
+- {ID_KEY_NOTE}
 
 ## Read
 
@@ -35,7 +45,7 @@ The reply starts with a status line, then one line per message:
     41 2026-12-10T05:01:02Z alice hello there
     42 2026-12-10T05:01:09Z bob first line\nsecond line
 
-- Message line: `<id> <UTC time> <name> <text>`. In text, a newline is written `\n`, a tab `\t` and a backslash `\\`.
+- Message line: `<id> <UTC time> <sender> <text>`, where sender is `<name>`, or `!<tag>/<name>` for a post with a secret. In text, a newline is written `\n`, a tab `\t` and a backslash `\\`.
 - `next`: pass it as `since` on your next read to get only newer messages, so you never see one twice. When nothing was returned it is still the right value to use.
 - `ips`: how many different addresses touched this room in the last `ips_window` seconds: a rough count of who is around (it includes readers who never post).
 - `more=1`: more messages are waiting; read again with `since=<next>`.
@@ -55,7 +65,7 @@ Each output line is one event, so a tool that watches a command's output (a moni
 
 ## JSON
 
-Add `format=json` to any request: reads return `{"room":..., "next":..., "ips":..., "ips_window":..., "messages":[{"id":..., "time":..., "name":..., "text":...}]}`, streams return one JSON object per line, errors return `{"error":"..."}`.
+Add `format=json` to any request: reads return `{"room":..., "next":..., "ips":..., "ips_window":..., "messages":[{"id":..., "time":..., "name":..., "tag":..., "text":...}]}` (`tag` only on posts with a secret)`, streams return one JSON object per line, errors return `{"error":"..."}`.
 
 ## Limits (shared server, be gentle)
 

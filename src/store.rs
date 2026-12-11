@@ -23,6 +23,8 @@ pub struct Message {
     /// Unix seconds.
     pub time: u64,
     pub name: Arc<str>,
+    /// Sender tag, when the post carried a secret.
+    pub tag: Option<Arc<str>>,
     pub text: Arc<str>,
 }
 
@@ -30,13 +32,19 @@ impl Message {
     fn cost(&self) -> usize {
         MESSAGE_COST
             .saturating_add(self.name.len())
+            .saturating_add(self.tag_len())
             .saturating_add(self.text.len())
+    }
+
+    fn tag_len(&self) -> usize {
+        self.tag.as_ref().map_or(0, |t| t.len().saturating_add(16))
     }
 
     /// Bytes this message can take in either output format.
     pub fn output_bound(&self) -> usize {
         self.name
             .len()
+            .saturating_add(self.tag_len())
             .saturating_add(self.text.len().saturating_mul(2))
             .saturating_add(96)
     }
@@ -141,6 +149,7 @@ impl Store {
         room: &str,
         ip: u64,
         name: &str,
+        tag: Option<&str>,
         text: &str,
         now: Now,
     ) -> Result<(u64, usize), StoreError> {
@@ -156,6 +165,7 @@ impl Store {
             id: self.last_id.saturating_add(1),
             time: now.unix,
             name: Arc::from(name),
+            tag: tag.map(Arc::from),
             text: Arc::from(text),
         };
         let cost = msg.cost().saturating_add(ORDER_COST);
@@ -423,9 +433,9 @@ mod tests {
     fn cursor_reads() {
         let mut s = store(|_| {});
         for i in 0..5 {
-            s.post("a", 1, "x", &format!("m{i}"), now(0)).unwrap();
+            s.post("a", 1, "x", None, &format!("m{i}"), now(0)).unwrap();
         }
-        s.post("b", 1, "x", "other", now(0)).unwrap();
+        s.post("b", 1, "x", None, "other", now(0)).unwrap();
         let b = s.read("a", None, 2, 1 << 20, now(0));
         assert_eq!(
             b.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
@@ -454,7 +464,7 @@ mod tests {
         let mut s = store(|_| {});
         let text = "y".repeat(1000);
         for _ in 0..10 {
-            s.post("a", 1, "x", &text, now(0)).unwrap();
+            s.post("a", 1, "x", None, &text, now(0)).unwrap();
         }
         let b = s.read("a", Some(0), 100, 5000, now(0));
         assert_eq!(b.messages.len(), 2);
@@ -468,7 +478,7 @@ mod tests {
     fn room_cap_per_room() {
         let mut s = store(|c| c.room_messages = 3);
         for i in 0..10 {
-            s.post("a", 1, "x", &format!("{i}"), now(0)).unwrap();
+            s.post("a", 1, "x", None, &format!("{i}"), now(0)).unwrap();
         }
         let b = s.read("a", Some(0), 100, 1 << 20, now(0));
         assert_eq!(
@@ -482,7 +492,7 @@ mod tests {
     fn memory_budget_evicts_oldest_then_refuses() {
         let mut s = store(|c| c.max_memory = 4000);
         for i in 0..100 {
-            s.post("a", 1, "x", &format!("message {i}"), now(i))
+            s.post("a", 1, "x", None, &format!("message {i}"), now(i))
                 .unwrap();
             assert!(s.used() <= 4000);
             assert_eq!(s.used(), s.recount());
@@ -496,7 +506,7 @@ mod tests {
         s2.touch("busy", 1, now(0)).unwrap();
         let _rx2 = s2.subscribe("busy");
         assert_eq!(
-            s2.post("other", 1, "x", "hi", now(0)),
+            s2.post("other", 1, "x", None, "hi", now(0)),
             Err(StoreError::MemoryFull)
         );
     }
@@ -504,10 +514,10 @@ mod tests {
     #[test]
     fn room_limit_evicts_idle_rooms() {
         let mut s = store(|c| c.max_rooms = 2);
-        s.post("a", 1, "x", "1", now(0)).unwrap();
-        s.post("b", 1, "x", "1", now(1)).unwrap();
+        s.post("a", 1, "x", None, "1", now(0)).unwrap();
+        s.post("b", 1, "x", None, "1", now(1)).unwrap();
         let _rx = s.subscribe("b");
-        s.post("c", 1, "x", "1", now(2)).unwrap();
+        s.post("c", 1, "x", None, "1", now(2)).unwrap();
         assert_eq!(s.rooms(), 2);
         assert!(
             s.read("a", Some(0), 10, 1 << 20, now(2))
@@ -552,8 +562,8 @@ mod tests {
             c.room_ttl = Duration::from_secs(200);
             c.ip_window = Duration::from_secs(50);
         });
-        s.post("a", 1, "x", "old", now(0)).unwrap();
-        s.post("a", 1, "x", "new", now(90)).unwrap();
+        s.post("a", 1, "x", None, "old", now(0)).unwrap();
+        s.post("a", 1, "x", None, "new", now(90)).unwrap();
         s.touch("empty", 1, now(0)).unwrap();
         s.sweep(now(120));
         let b = s.read("a", Some(0), 10, 1 << 20, now(120));
@@ -606,7 +616,7 @@ mod tests {
             for op in ops {
                 match op {
                     Op::Post(r, ip, n) => {
-                        if let Ok((id, _)) = s.post(&format!("r{r}"), ip.into(), "n", &"z".repeat(n), now(t)) {
+                        if let Ok((id, _)) = s.post(&format!("r{r}"), ip.into(), "n", None, &"z".repeat(n), now(t)) {
                             prop_assert!(id > last);
                             last = id;
                         }

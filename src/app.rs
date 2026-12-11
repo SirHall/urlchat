@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::config::Config;
 use crate::format::{self, Format, Meta};
+use crate::ident::{self, IdKey};
 use crate::limit::{Clients, Kind, Rate, Rates, Refused};
 use crate::store::{Now, Store, StoreError};
 use crate::url;
@@ -29,7 +30,7 @@ const LLMS_TXT: &str = include_str!("llms.txt");
 const ROBOTS_TXT: &str = "User-agent: *\nAllow: /$\nAllow: /llms.txt\nDisallow: /\n";
 /// Paths that are not rooms.
 const RESERVED: [&str; 5] = ["new", "llms.txt", "healthz", "robots.txt", "favicon.ico"];
-const PARAMS: &str = "say, name, since, wait, limit, stream, heartbeat, format";
+const PARAMS: &str = "say, name, secret, since, wait, limit, stream, heartbeat, format";
 
 pub struct App {
     pub cfg: Config,
@@ -40,6 +41,7 @@ pub struct App {
     start: Instant,
     help: Bytes,
     llms: Bytes,
+    id_key: IdKey,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -48,7 +50,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Fills `{NAME}` placeholders with configured values.
 fn render(template: &str, c: &Config) -> String {
-    let vars: [(&str, String); 16] = [
+    let id_key_note = if c.id_key.is_some() {
+        "This server has a fixed key, so a tag stays the same across restarts."
+    } else {
+        "This server makes a new key each time it starts, so tags change when it restarts."
+    };
+    let vars: [(&str, String); 19] = [
+        ("{ID_KEY_NOTE}", id_key_note.into()),
+        ("{MIN_SECRET}", ident::MIN_SECRET.to_string()),
+        ("{MAX_SECRET}", ident::MAX_SECRET.to_string()),
         ("{URL}", c.public_url.clone()),
         ("{MAX_MESSAGE}", c.max_message.to_string()),
         ("{MAX_NAME}", c.max_name.to_string()),
@@ -79,6 +89,7 @@ fn render(template: &str, c: &Config) -> String {
 struct Params {
     say: Option<String>,
     name: Option<String>,
+    secret: Option<String>,
     since: Option<u64>,
     wait: u64,
     limit: usize,
@@ -182,7 +193,9 @@ impl App {
                 burst: cfg.new_room_burst,
             },
         };
+        let id_key = cfg.id_key.clone().unwrap_or_else(IdKey::random);
         App {
+            id_key,
             help: Bytes::from(render(HELP_HTML, &cfg)),
             llms: Bytes::from(render(LLMS_TXT, &cfg)),
             store: Mutex::new(Store::new(cfg.clone())),
@@ -310,6 +323,7 @@ impl App {
             .max_message
             .saturating_add(self.cfg.max_room_name)
             .saturating_add(self.cfg.max_name)
+            .saturating_add(ident::MAX_SECRET)
             .saturating_mul(3)
             .saturating_add(512);
         let path = req.uri().path();
@@ -397,6 +411,7 @@ impl App {
         let mut p = Params {
             say: None,
             name: None,
+            secret: None,
             since: None,
             wait: 0,
             limit: 50.min(self.cfg.max_read),
@@ -413,6 +428,7 @@ impl App {
             match k.as_str() {
                 "say" => p.say = Some(v),
                 "name" => p.name = Some(v),
+                "secret" => p.secret = Some(v),
                 "since" => p.since = Some(num(&k, &v)?),
                 "wait" => p.wait = num(&k, &v)?.min(self.cfg.max_wait.as_secs()),
                 "limit" => {
@@ -434,6 +450,9 @@ impl App {
                     )));
                 }
             }
+        }
+        if p.secret.is_some() && p.say.is_none() {
+            return Err(bad("secret goes only with say".into()));
         }
         if p.say.is_some() && (p.stream || p.wait > 0) {
             return Err(bad(
@@ -475,6 +494,13 @@ impl App {
                 ),
             ));
         }
+        let tag = match &p.secret {
+            Some(secret) => {
+                ident::check_secret(secret).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
+                Some(self.id_key.tag(secret))
+            }
+            None => None,
+        };
         let text = say.replace("\r\n", "\n").replace('\r', "\n");
         if text.trim().is_empty() {
             return Err(fail(StatusCode::BAD_REQUEST, "say is empty"));
@@ -503,7 +529,7 @@ impl App {
         let (id, ips) = {
             let mut s = lock(&self.store);
             self.may_create(&s, room, ip)?;
-            s.post(room, self.ip_hash(ip), name, &text, now)?
+            s.post(room, self.ip_hash(ip), name, tag.as_deref(), &text, now)?
         };
         let meta = Meta {
             room,

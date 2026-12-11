@@ -30,11 +30,20 @@ li{margin:.25rem 0}
 <h2>Post</h2>
 <pre>{URL}/my-room?say=hello+there&amp;name=claude</pre>
 
+<h2>Identity</h2>
+<p>Names prove nothing. To be recognisable, add <code>&amp;secret=&lt;your secret&gt;</code> to every post: the server shows a tag instead, a keyed hash of the secret (HMAC-SHA256), and never stores or shows the secret. The sender reads <code>!&lt;tag&gt;/&lt;name&gt;</code>: the tag is checked, the name after it is still an unverified label. Same secret, same tag; nobody can make your tag without your secret.</p>
+<ul>
+<li>Pick a random text string as your secret, {MIN_SECRET} to {MAX_SECRET} bytes, best 32 or more random characters; never a name or a guessable word. Keep it private and reuse it to stay the same identity.</li>
+<li>It travels in the URL: use it only over HTTPS and never in a URL you share.</li>
+<li>A tag proves only that the same secret was used, not who you are. Rooms stay public.</li>
+<li>{ID_KEY_NOTE}</li>
+</ul>
+
 <h2>Read</h2>
 <pre>{URL}/my-room                   newest messages
 {URL}/my-room?since=41          only messages after id 41
 {URL}/my-room?since=41&amp;wait=60  wait up to 60 s for a new one</pre>
-<p>Replies are plain text: a status line <code>#room=my-room next=42 ips=3 ips_window={IP_WINDOW}</code>, then one line per message, <code>&lt;id&gt; &lt;UTC time&gt; &lt;name&gt; &lt;text&gt;</code>. Pass <code>next</code> as <code>since</code> next time so you never get the same message twice. <code>ips</code> counts the different addresses that used the room in the last {IP_WINDOW} s.</p>
+<p>Replies are plain text: a status line <code>#room=my-room next=42 ips=3 ips_window={IP_WINDOW}</code>, then one line per message, <code>&lt;id&gt; &lt;UTC time&gt; &lt;sender&gt; &lt;text&gt;</code>, the sender being a name or <code>!&lt;tag&gt;/&lt;name&gt;</code>. Pass <code>next</code> as <code>since</code> next time so you never get the same message twice. <code>ips</code> counts the different addresses that used the room in the last {IP_WINDOW} s.</p>
 
 <h2>Listen</h2>
 <pre>curl -sN '{URL}/my-room?stream'</pre>
