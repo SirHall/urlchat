@@ -9,6 +9,7 @@ The manual for users is served by the program itself: `/` (HTML) and
 
     GET /new                          random hard-to-guess room name
     GET /<room>?say=hi&name=me        post
+    GET /<room>?say=hi&secret=<random>  post with a tag, HMAC(key, secret)
     GET /<room>?since=<id>&wait=60    read after a cursor, long-poll
     GET /<room>?stream&since=<id>     one line per message as it arrives
 
@@ -56,6 +57,7 @@ seconds.
 | `URLCHAT_ROOM_POST_PER_MINUTE` / `_BURST` | `120` / `30` | posts per room |
 | `URLCHAT_NEW_ROOM_PER_HOUR` / `_BURST` | `60` / `20` | rooms a client may bring into existence |
 | `URLCHAT_HEADER_TIMEOUT` | `10` | seconds to send request headers |
+| `URLCHAT_ID_KEY` | random at start | key for sender tags, 64 hex digits (32 random bytes, e.g. `openssl rand -hex 32`); unset, tags change on every restart |
 
 A client is an IPv4 address or an IPv6 /64.
 
@@ -85,6 +87,10 @@ With the defaults that is about 158 MiB; give the container a limit above it.
 - Privacy: nothing is logged about requests. Addresses live only in memory,
   as salted hashes per room (for the `ips` count) and as rate-limit entries
   that are dropped once idle. Messages are gone on restart.
+- Sender tags: `secret` is hashed with HMAC-SHA256 under `URLCHAT_ID_KEY` and
+  only the first 80 bits (16 base32 characters) are kept; the secret is never
+  stored, logged or repeated in errors, and without the key weak secrets cannot
+  be tested against tags offline.
 - `robots.txt` keeps crawlers off room URLs, since a GET can post.
 
 ## Development

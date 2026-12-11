@@ -75,7 +75,13 @@ pub fn json_str(out: &mut String, s: &str) {
 pub fn message(out: &mut String, f: Format, m: &Message) {
     match f {
         Format::Text => {
-            let _ = write!(out, "{} {} {} ", m.id, iso_time(m.time), m.name);
+            // A tagged sender is `!<tag>/<name>`; names cannot hold `!`, so
+            // an untagged name never looks like a tag.
+            let _ = write!(out, "{} {} ", m.id, iso_time(m.time));
+            if let Some(t) = &m.tag {
+                let _ = write!(out, "!{t}/");
+            }
+            let _ = write!(out, "{} ", m.name);
             escape_text(out, &m.text);
             out.push('\n');
         }
@@ -87,6 +93,10 @@ pub fn message(out: &mut String, f: Format, m: &Message) {
                 iso_time(m.time)
             );
             json_str(out, &m.name);
+            if let Some(t) = &m.tag {
+                out.push_str(",\"tag\":");
+                json_str(out, t);
+            }
             out.push_str(",\"text\":");
             json_str(out, &m.text);
             out.push('}');
@@ -207,6 +217,7 @@ mod tests {
             id: 7,
             time: 0,
             name: Arc::from("bob"),
+            tag: None,
             text: Arc::from(text),
         }
     }
@@ -225,6 +236,23 @@ mod tests {
         assert_eq!(
             s,
             r#"{"id":7,"time":"1970-01-01T00:00:00Z","name":"bob","text":"q\"\n\u0001"}"#
+        );
+    }
+
+    #[test]
+    fn tagged_sender() {
+        let m = Message {
+            tag: Some(Arc::from("jkfnqs6aigywxh7q")),
+            ..msg("hi")
+        };
+        let mut s = String::new();
+        message(&mut s, Format::Text, &m);
+        assert_eq!(s, "7 1970-01-01T00:00:00Z !jkfnqs6aigywxh7q/bob hi\n");
+        s.clear();
+        message(&mut s, Format::Json, &m);
+        assert_eq!(
+            s,
+            r#"{"id":7,"time":"1970-01-01T00:00:00Z","name":"bob","tag":"jkfnqs6aigywxh7q","text":"hi"}"#
         );
     }
 

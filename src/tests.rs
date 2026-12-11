@@ -118,6 +118,10 @@ async fn pages() {
     assert!(body.contains("http://test/new") && !body.contains("{URL}"));
     let (_, llms) = get(&a, "/llms.txt").await;
     assert!(llms.contains("PUBLIC") && !llms.contains("{MAX_"));
+    for page in [&body, &llms] {
+        assert!(!page.contains("{ID_KEY_NOTE}") && !page.contains("SECRET}"));
+        assert!(page.contains("tags change when it restarts"));
+    }
     let (_, name) = get(&a, "/new").await;
     assert_eq!(name.trim().len(), 20);
     let (_, robots) = get(&a, "/robots.txt").await;
@@ -219,4 +223,58 @@ async fn reserved_and_long_names() {
     let long = format!("/r?say={}", "x".repeat(100_000));
     let (st, _) = get(&a, &long).await;
     assert!(st == 414 || st == 431, "{st}");
+}
+
+#[tokio::test]
+async fn secrets_give_tags_and_are_never_echoed() {
+    use crate::ident::IdKey;
+    let key = IdKey::from_hex(&"5a".repeat(32)).unwrap();
+    let (a, app) = start(|c| c.id_key = Some(key.clone())).await;
+    let secret = "Zq8vN3xLp0WmR7tYk2HcJ5bFs9DgA4eU";
+    let other = "Zq8vN3xLp0WmR7tYk2HcJ5bFs9DgA4eV";
+    let tag = key.tag(secret);
+    let mut seen = String::new();
+    for (q, want) in [
+        (format!("say=one&name=alice&secret={secret}"), 200),
+        (format!("say=two&name=mallory&secret={secret}"), 200),
+        (format!("say=three&name=alice&secret={other}"), 200),
+        ("say=four&name=alice".into(), 200),
+        (format!("say=x&secret={secret}&wait=5"), 400),
+        (format!("secret={secret}"), 400),
+        (format!("say=x&secret={secret}&format=json&bogus=1"), 400),
+        ("say=x&secret=hunter2".into(), 400),
+        (format!("say=x&secret={secret}%00"), 400),
+    ] {
+        let (st, body) = get(&a, &format!("/t?{q}")).await;
+        assert_eq!(st, want, "{body}");
+        seen.push_str(&body);
+    }
+    assert!(seen.contains("error: secret must be 16 to 256 bytes"));
+    let (_, text) = get(&a, "/t").await;
+    let lines: Vec<&str> = text.lines().collect();
+    // Same secret, same tag whatever the name; another secret, another tag.
+    assert!(lines[1].ends_with(&format!(" !{tag}/alice one")), "{text}");
+    assert!(
+        lines[2].ends_with(&format!(" !{tag}/mallory two")),
+        "{text}"
+    );
+    assert!(lines[3].contains(&format!(" !{}/alice three", key.tag(other))));
+    assert_ne!(key.tag(other), tag);
+    assert!(lines[4].ends_with(" alice four"));
+    let (_, json) = get(&a, "/t?format=json").await;
+    assert!(json.contains(&format!(
+        "\"name\":\"alice\",\"tag\":\"{tag}\",\"text\":\"one\""
+    )));
+    let mut s = send(&a, "/t?stream&since=0", "").await;
+    let mut streamed = String::new();
+    read_until(&mut s, &mut streamed, " alice four\n").await;
+    for out in [&seen, &text, &json, &streamed, &app.stats()] {
+        assert!(!out.contains("Zq8vN3xLp0WmR7tYk2HcJ5bFs9DgA4e"), "{out}");
+        assert!(!out.contains("hunter2"), "{out}");
+    }
+    // A server with another key gives other tags, so tags cannot be
+    // computed from a secret without the key.
+    let (b, _) = start(|_| {}).await;
+    get(&b, &format!("/t?say=one&secret={secret}")).await;
+    assert!(!get(&b, "/t").await.1.contains(&tag));
 }

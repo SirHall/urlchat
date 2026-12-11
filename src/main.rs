@@ -13,6 +13,7 @@
 mod app;
 mod config;
 mod format;
+mod ident;
 mod limit;
 mod store;
 mod url;
